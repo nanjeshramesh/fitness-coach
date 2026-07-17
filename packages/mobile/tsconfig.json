@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": ".",
+    "declaration": false,
+    "jsx": "react-native",
+    "lib": ["ES2022", "DOM"],
+    "types": ["react", "jest", "node"],
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
+  "include": ["src", "App.tsx"],
+  "exclude": ["node_modules", "dist", "ios", "android"]
+}
