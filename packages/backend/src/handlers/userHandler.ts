@@ -1,27 +1,12 @@
 import { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
-import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { Goal, UpdateGoalRequest, UserProfile } from '@fitness-coach/shared';
 import { ddbDocClient } from '../lib/clients';
 import { requireEnv } from '../lib/env';
 import { getUserId, handleRoute, HttpError, jsonResponse, parseBody } from '../lib/http';
+import { getOrCreateProfile } from '../lib/userProfile';
 
 const GOALS: Goal[] = ['pickleball', 'swimming', 'sleep', 'recovery', 'overall'];
-
-async function getOrCreateProfile(userId: string, email: string | undefined): Promise<UserProfile> {
-  const tableName = requireEnv('USERS_TABLE_NAME');
-  const existing = await ddbDocClient.send(new GetCommand({ TableName: tableName, Key: { userId } }));
-  if (existing.Item) {
-    return existing.Item as UserProfile;
-  }
-
-  const profile: UserProfile = {
-    userId,
-    email: email ?? '',
-    createdAt: new Date().toISOString(),
-  };
-  await ddbDocClient.send(new PutCommand({ TableName: tableName, Item: profile }));
-  return profile;
-}
 
 export async function handler(
   event: APIGatewayProxyEventV2WithJWTAuthorizer,

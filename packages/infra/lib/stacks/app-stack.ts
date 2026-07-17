@@ -165,8 +165,32 @@ export class AppStack extends Stack {
     this.dataLakeBucket.grantWrite(healthDataHandler);
     this.lambdaFunctions.push(healthDataHandler);
 
+    const suggestionHandler = makeLambda(this, 'SuggestionHandler', {
+      entry: path.join(BACKEND_HANDLERS_DIR, 'suggestionHandler.ts'),
+      environment: {
+        USERS_TABLE_NAME: this.usersTable.tableName,
+        HEALTH_AGGREGATES_TABLE_NAME: this.healthAggregatesTable.tableName,
+        FEEDBACK_EVENTS_TABLE_NAME: this.feedbackEventsTable.tableName,
+        ACTIVITY_CATALOG_TABLE_NAME: this.activityCatalogTable.tableName,
+      },
+    });
+    this.usersTable.grantReadWriteData(suggestionHandler);
+    this.healthAggregatesTable.grantReadData(suggestionHandler);
+    this.feedbackEventsTable.grantReadWriteData(suggestionHandler);
+    this.activityCatalogTable.grantReadData(suggestionHandler);
+    this.lambdaFunctions.push(suggestionHandler);
+
+    const kudosHandler = makeLambda(this, 'KudosHandler', {
+      entry: path.join(BACKEND_HANDLERS_DIR, 'kudosHandler.ts'),
+      environment: { KUDOS_LEDGER_TABLE_NAME: this.kudosLedgerTable.tableName },
+    });
+    this.kudosLedgerTable.grantReadData(kudosHandler);
+    this.lambdaFunctions.push(kudosHandler);
+
     const userIntegration = new HttpLambdaIntegration('UserIntegration', userHandler);
     const healthDataIntegration = new HttpLambdaIntegration('HealthDataIntegration', healthDataHandler);
+    const suggestionIntegration = new HttpLambdaIntegration('SuggestionIntegration', suggestionHandler);
+    const kudosIntegration = new HttpLambdaIntegration('KudosIntegration', kudosHandler);
 
     this.httpApi.addRoutes({
       path: '/v1/me',
@@ -196,6 +220,36 @@ export class AppStack extends Stack {
       path: '/v1/self-report',
       methods: [HttpMethod.POST],
       integration: healthDataIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/suggestion',
+      methods: [HttpMethod.GET],
+      integration: suggestionIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/suggestion/feedback',
+      methods: [HttpMethod.POST],
+      integration: suggestionIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/feedback/history',
+      methods: [HttpMethod.GET],
+      integration: suggestionIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/activities/{activityId}',
+      methods: [HttpMethod.GET],
+      integration: suggestionIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/kudos',
+      methods: [HttpMethod.GET],
+      integration: kudosIntegration,
       authorizer: jwtAuthorizer,
     });
 
