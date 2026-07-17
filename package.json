@@ -9,10 +9,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w packages/shared && npm run build -w packages/backend --if-present && npm run build -w packages/infra --if-present",
+    "typecheck": "npm run build -w packages/shared && npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "synth": "npm run synth -w packages/infra"
+    "synth": "npm run build -w packages/shared && npm run synth -w packages/infra"
   },
   "devDependencies": {
     "typescript": "^5.5.4"

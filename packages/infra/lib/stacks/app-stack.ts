@@ -1,8 +1,16 @@
-import { Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
+import * as path from 'node:path';
+import { CfnOutput, Duration, RemovalPolicy, Stack, StackProps } from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import { HttpApi, HttpMethod, HttpStage } from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
 import { Construct } from 'constructs';
+import { makeLambda } from '../constructs/lambda';
+
+const BACKEND_HANDLERS_DIR = path.join(__dirname, '../../../backend/src/handlers');
 
 export class AppStack extends Stack {
   public readonly userPool: cognito.UserPool;
@@ -15,6 +23,11 @@ export class AppStack extends Stack {
   public readonly kudosLedgerTable: dynamodb.Table;
 
   public readonly dataLakeBucket: s3.Bucket;
+
+  public readonly httpApi: HttpApi;
+
+  /** Every request-path Lambda in this stack, so OpsStack's kill switch can scope itself to exactly these. */
+  public readonly lambdaFunctions: NodejsFunction[] = [];
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -112,5 +125,82 @@ export class AppStack extends Stack {
       ],
       removalPolicy: RemovalPolicy.RETAIN,
     });
+
+    // --- HTTP API ---
+    this.httpApi = new HttpApi(this, 'HttpApi', {
+      apiName: 'fitness-coach-api',
+      createDefaultStage: false,
+    });
+
+    // Second, independent guardrail against a runaway client/bug alongside
+    // the Lambda reserved-concurrency cap: bounds request volume before it
+    // ever reaches a function. Configured on an explicit stage because
+    // HttpApi's auto-created default stage doesn't expose throttle settings.
+    new HttpStage(this, 'DefaultStage', {
+      httpApi: this.httpApi,
+      stageName: '$default',
+      autoDeploy: true,
+      throttle: { rateLimit: 10, burstLimit: 20 },
+    });
+
+    const jwtAuthorizer = new HttpJwtAuthorizer('CognitoAuthorizer', this.userPool.userPoolProviderUrl, {
+      jwtAudience: [this.userPoolClient.userPoolClientId],
+    });
+
+    const userHandler = makeLambda(this, 'UserHandler', {
+      entry: path.join(BACKEND_HANDLERS_DIR, 'userHandler.ts'),
+      environment: { USERS_TABLE_NAME: this.usersTable.tableName },
+    });
+    this.usersTable.grantReadWriteData(userHandler);
+    this.lambdaFunctions.push(userHandler);
+
+    const healthDataHandler = makeLambda(this, 'HealthDataHandler', {
+      entry: path.join(BACKEND_HANDLERS_DIR, 'healthDataHandler.ts'),
+      environment: {
+        HEALTH_AGGREGATES_TABLE_NAME: this.healthAggregatesTable.tableName,
+        DATA_LAKE_BUCKET_NAME: this.dataLakeBucket.bucketName,
+      },
+    });
+    this.healthAggregatesTable.grantReadWriteData(healthDataHandler);
+    this.dataLakeBucket.grantWrite(healthDataHandler);
+    this.lambdaFunctions.push(healthDataHandler);
+
+    const userIntegration = new HttpLambdaIntegration('UserIntegration', userHandler);
+    const healthDataIntegration = new HttpLambdaIntegration('HealthDataIntegration', healthDataHandler);
+
+    this.httpApi.addRoutes({
+      path: '/v1/me',
+      methods: [HttpMethod.GET],
+      integration: userIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/me/goal',
+      methods: [HttpMethod.PUT],
+      integration: userIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/health-samples',
+      methods: [HttpMethod.POST],
+      integration: healthDataIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/health-aggregates',
+      methods: [HttpMethod.GET],
+      integration: healthDataIntegration,
+      authorizer: jwtAuthorizer,
+    });
+    this.httpApi.addRoutes({
+      path: '/v1/self-report',
+      methods: [HttpMethod.POST],
+      integration: healthDataIntegration,
+      authorizer: jwtAuthorizer,
+    });
+
+    new CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
+    new CfnOutput(this, 'UserPoolClientId', { value: this.userPoolClient.userPoolClientId });
+    new CfnOutput(this, 'ApiUrl', { value: this.httpApi.apiEndpoint });
   }
 }
